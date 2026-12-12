@@ -1,0 +1,242 @@
+import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
+
+import { makeColors } from './make-colors.js'
+
+// Midnight Neon: a near-black look whose colour changes each day. Every colour
+// is a dark one: the page stays almost black, tinted with the day's hue, under
+// a dark gradient, and the neon shows only in accents, borders and glows.
+
+type Palette = {
+  name: string
+  /** The day's hue, in degrees. */
+  hue: number
+  /** The hue the gradient drifts toward. */
+  drift: number
+}
+
+export const PALETTES: readonly Palette[] = [
+  { name: 'Violet', hue: 270, drift: 305 },
+  { name: 'Crimson', hue: 350, drift: 320 },
+  { name: 'Cobalt', hue: 222, drift: 258 },
+  { name: 'Teal', hue: 186, drift: 218 },
+  { name: 'Magenta', hue: 315, drift: 278 },
+  { name: 'Emerald', hue: 152, drift: 184 },
+  { name: 'Indigo', hue: 245, drift: 282 },
+  { name: 'Ember', hue: 14, drift: 345 },
+]
+
+/** The font of messages: 'sans', 'serif', 'mono', 'code' or 'cursive'. */
+const FONT = 'mono' as const
+
+function hex(h: number, s: number, l: number): `#${string}` {
+  const sat = s / 100
+  const light = l / 100
+  const chroma = sat * Math.min(light, 1 - light)
+  const channel = (n: number): string => {
+    const k = (n + h / 30) % 12
+    const value = light - chroma * Math.max(-1, Math.min(k - 3, 9 - k, 1))
+
+    return Math.round(value * 255)
+      .toString(16)
+      .padStart(2, '0')
+  }
+
+  return `#${channel(0)}${channel(8)}${channel(4)}`
+}
+
+export function buildLook(palette: Palette): {
+  look: ThemeSetArgs
+  plain: ThemeSetArgs
+  problems: string[]
+} {
+  const { hue, drift, name } = palette
+  const neon = hex(hue, 100, 66)
+  const { theme, problems } = makeColors({
+    label: `Midnight Neon: ${name}`,
+    only: 'dark',
+    roles: { accent: neon, danger: '#e5484d', success: '#3fb950', warning: '#d29922', pro: '#a371f7' },
+    dark: {
+      gray: {
+        anchors: {
+          'surface-0': hex(hue, 45, 3),
+          'surface-1': hex(hue, 40, 5.5),
+          'surface-2': hex(hue, 36, 8),
+          'surface-3': hex(hue, 32, 10.5),
+          'text-primary': hex(hue, 30, 95),
+          'text-secondary': hex(hue, 18, 80),
+          'text-muted': hex(hue, 12, 67),
+        },
+      },
+    },
+  })
+
+  // Black at the top, the day's colour rising from the bottom corner.
+  const plain: ThemeSetArgs = {
+    colors: theme,
+    backdrop: {
+      gradient: {
+        angle: 155,
+        stops: [
+          { at: 0, color: '#000000' },
+          { at: 0.45, color: hex(hue, 60, 4) },
+          { at: 0.8, color: hex(hue, 70, 10) },
+          { at: 1, color: hex(drift, 75, 15) },
+        ],
+      },
+    },
+  }
+
+  const look: ThemeSetArgs = {
+    ...plain,
+    style: {
+      Text: { fontFamily: [FONT], fontSize: 14, lineHeight: 23 },
+      Heading: { fontFamily: [FONT], fontWeight: 'bold', letterSpacing: 0.5, color: 'text-accent' },
+      UserMessage: {
+        color: hex(hue, 40, 96),
+        backgroundColor: hex(hue, 55, 11),
+        fill: { gradient: { angle: 120, stops: [hex(hue, 60, 13), hex(drift, 60, 9)] } },
+        borderColor: neon,
+        borderWidth: 1,
+        radius: 16,
+        paddingX: 16,
+        paddingY: 10,
+        shadow: { blur: 18, color: `${neon}55` },
+      },
+      ToolUse: { fontFamily: [FONT] },
+    },
+  }
+
+  return { look, plain, problems }
+}
+
+/** The local day as a number, so one day always gives one colour. */
+export function dayOf(ms: number): number {
+  const date = new Date(ms)
+
+  return Math.floor((ms - date.getTimezoneOffset() * 60_000) / 86_400_000)
+}
+
+function scramble(day: number): number {
+  let x = (day ^ 0x9e3779b9) >>> 0
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0
+
+  return (x ^ (x >>> 16)) >>> 0
+}
+
+/** One run through every colour, in an order of its own. */
+function shuffled(cycle: number): number[] {
+  const order = PALETTES.map((_, index) => index)
+
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = scramble(cycle * 31 + i) % (i + 1)
+    const held = order[i]!
+    order[i] = order[j]!
+    order[j] = held
+  }
+
+  return order
+}
+
+/**
+ * A colour picked by the date. The days run through every colour in a shuffled
+ * order before any comes back, and no colour shows two days running.
+ */
+export function paletteFor(day: number): number {
+  const count = PALETTES.length
+  const cycle = Math.floor(day / count)
+  const order = shuffled(cycle)
+  const before = shuffled(cycle - 1)
+
+  if (order[0] === before[count - 1]) {
+    order[0] = order[1]!
+    order[1] = before[count - 1]!
+  }
+
+  return order[day % count]!
+}
+
+// The colour showing, the day it was picked for, and whether /neon chose it.
+let shown = -1
+let shownDay = -1
+let isPinned = false
+
+async function show($: EngineInterface, index: number): Promise<string> {
+  const palette = PALETTES[index]
+
+  if (palette === undefined) {
+    return 'No such colour.'
+  }
+  const { look, plain, problems } = buildLook(palette)
+  const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
+
+  if (unpainted !== undefined) {
+    $.ui.toast(unpainted)
+  }
+  let set
+
+  try {
+    set = await $.theme.set(look)
+  } catch (error) {
+    // A build that doesn't take `style`: keep the colours and the gradient.
+    $.ui.log(String(error))
+    set = await $.theme.set(plain)
+  }
+  shown = index
+
+  if (!set.isDrawn) {
+    $.ui.status(set.reason)
+  }
+
+  return `Midnight Neon: ${palette.name}`
+}
+
+async function showToday($: EngineInterface): Promise<string> {
+  const day = dayOf(await $.clock.now())
+  shownDay = day
+  isPinned = false
+
+  return show($, paletteFor(day))
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await showToday($)
+    await $.command.register({
+      name: 'neon',
+      description: 'Midnight Neon: next colour, a colour by name, or "daily" for today\'s',
+    })
+
+    return next(e)
+  })
+
+  // A chat left open past midnight moves to the new day's colour.
+  on('prompt.submit', async ($, e, next) => {
+    if (!isPinned && shownDay !== -1 && dayOf(await $.clock.now()) !== shownDay) {
+      await showToday($)
+    }
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'neon' }, async ($, e) => {
+    const wanted = e.args.trim().toLowerCase()
+
+    if (wanted === 'daily' || wanted === 'today') {
+      return { text: `${await showToday($)} (today's colour)` }
+    }
+    const names = PALETTES.map(palette => palette.name).join(', ')
+    let index = (shown + 1) % PALETTES.length
+
+    if (wanted !== '' && wanted !== 'next') {
+      index = PALETTES.findIndex(palette => palette.name.toLowerCase() === wanted)
+
+      if (index === -1) {
+        return { text: `No colour called "${wanted}". Try: ${names}, or "daily".` }
+      }
+    }
+    isPinned = true
+
+    return { text: `${await show($, index)}. /neon daily goes back to today's colour.` }
+  })
+}
