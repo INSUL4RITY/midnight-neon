@@ -46,6 +46,9 @@ export const PALETTES: readonly Palette[] = [
 /** The font of messages: 'sans', 'serif', 'mono', 'code' or 'cursive'. */
 const FONT = 'mono' as const
 
+/** The moving backdrop's name: the day's gradient under a glow that follows the pointer. */
+const SCENE = 'glow'
+
 function hex(h: number, s: number, l: number): `#${string}` {
   const sat = s / 100
   const light = l / 100
@@ -62,13 +65,29 @@ function hex(h: number, s: number, l: number): `#${string}` {
   return `#${channel(0)}${channel(8)}${channel(4)}`
 }
 
+/** A colour's red, green and blue, each 0 to 1. */
+function channels(color: string): [number, number, number] {
+  const n = parseInt(color.slice(1), 16)
+
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
+}
+
+type Scene = {
+  /** The day's gradient as a drawing: what shows where the glow doesn't play. */
+  svg: string
+  /** The glow's two colours, as the shader file's `values`. */
+  glow: { r: number; g: number; b: number; r2: number; g2: number; b2: number }
+}
+
 export function buildLook(palette: Palette): {
   look: ThemeSetArgs
   plain: ThemeSetArgs
+  scene: Scene
   problems: string[]
 } {
   const { hue, drift, name } = palette
   const neon = hex(hue, 100, 66)
+  const neonDrift = hex(drift, 100, 66)
   const { theme, problems } = makeColors({
     label: `Midnight Neon: ${name}`,
     only: 'dark',
@@ -89,23 +108,34 @@ export function buildLook(palette: Palette): {
   })
 
   // Black at the top, the day's colour rising from the bottom corner.
+  const stops = [
+    { at: 0, color: '#000000' },
+    { at: 0.45, color: hex(hue, 60, 4) },
+    { at: 0.8, color: hex(hue, 70, 10) },
+    { at: 1, color: hex(drift, 75, 15) },
+  ] as const
+
+  // The still look: the gradient as a ground, with nothing that moves.
   const plain: ThemeSetArgs = {
     colors: theme,
-    backdrop: {
-      gradient: {
-        angle: 155,
-        stops: [
-          { at: 0, color: '#000000' },
-          { at: 0.45, color: hex(hue, 60, 4) },
-          { at: 0.8, color: hex(hue, 70, 10) },
-          { at: 1, color: hex(drift, 75, 15) },
-        ],
-      },
-    },
+    backdrop: { gradient: { angle: 155, stops } },
   }
 
+  // The same gradient as a drawing, for the glow to play over.
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">' +
+    '<defs><linearGradient id="day" x1="0.28" y1="0" x2="0.72" y2="1">' +
+    stops.map(stop => `<stop offset="${stop.at}" stop-color="${stop.color}"/>`).join('') +
+    '</linearGradient></defs>' +
+    '<rect x="0" y="0" width="1600" height="1000" fill="url(#day)"/>' +
+    '</svg>'
+  const [r, g, b] = channels(neon)
+  const [r2, g2, b2] = channels(neonDrift)
+  const scene: Scene = { svg, glow: { r, g, b, r2, g2, b2 } }
+
   const look: ThemeSetArgs = {
-    ...plain,
+    colors: theme,
+    backdrop: { scene: SCENE },
     style: {
       Text: { fontFamily: [FONT], fontSize: 14, lineHeight: 23 },
       Heading: { fontFamily: [FONT], fontWeight: 'bold', letterSpacing: 0.5, color: 'text-accent' },
@@ -118,13 +148,13 @@ export function buildLook(palette: Palette): {
         radius: 16,
         paddingX: 16,
         paddingY: 10,
-        shadow: { blur: 18, color: `${hex(drift, 100, 66)}55` },
+        shadow: { blur: 18, color: `${neonDrift}55` },
       },
       ToolUse: { fontFamily: [FONT] },
     },
   }
 
-  return { look, plain, problems }
+  return { look, plain, scene, problems }
 }
 
 /** The local day as a number, so one day always gives one colour. */
@@ -178,6 +208,8 @@ export function paletteFor(day: number): number {
 let shown = -1
 let shownDay = -1
 let isPinned = false
+// What the backdrop draws for the colour showing.
+let drawn: Scene | undefined
 
 async function show($: EngineInterface, index: number): Promise<string> {
   const palette = PALETTES[index]
@@ -185,22 +217,24 @@ async function show($: EngineInterface, index: number): Promise<string> {
   if (palette === undefined) {
     return 'No such colour.'
   }
-  const { look, plain, problems } = buildLook(palette)
+  const { look, plain, scene, problems } = buildLook(palette)
   const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
 
   if (unpainted !== undefined) {
     $.ui.toast(unpainted)
   }
   let set
+  drawn = scene
 
   try {
     set = await $.theme.set(look)
   } catch (error) {
-    // A build that doesn't take `style`: keep the colours and the gradient.
+    // A build that doesn't take the scene or `style`: keep the colours and the still gradient.
     $.ui.log(String(error))
     set = await $.theme.set(plain)
   }
   shown = index
+  $.ui.invalidate('ui.render')
 
   if (!set.isDrawn) {
     $.ui.status(set.reason)
@@ -249,6 +283,20 @@ export const register: Register = on => {
     })
 
     return next(e)
+  })
+
+  // The backdrop: the day's gradient, and over it the glow that follows the pointer.
+  on('ui.render', { component: 'Backdrop' }, ($, e, next) => {
+    if ((e.surface !== 'desktop' && e.surface !== 'mobile') || drawn === undefined) {
+      return next(e)
+    }
+    const { Shader, Svg } = $.ui.resolve(e)
+
+    return (
+      <Shader module="./glow.ts" values={drawn.glow}>
+        <Svg source={drawn.svg} alt="A dark gradient, with a soft glow that follows the pointer" />
+      </Shader>
+    )
   })
 
   // The midnight timer's backstop, for a computer that slept through it.
