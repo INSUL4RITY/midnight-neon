@@ -10,6 +10,11 @@ neon gradient that changes colour each day.
   sends out one ring in the day's second colour. The mouse arrow itself is not
   changed. Where the glow can't play (the mobile app, Reduce Motion), the
   gradient shows still.
+- Quiet synth cues, once you press the speaker in the chat's title bar: a blip
+  when a message goes out, three rising notes when Claude finishes, a two-note
+  call when Claude is waiting on you, and a low note when a turn fails.
+- The colour of the day is named under the message box, such as
+  "Midnight Neon · Plasma".
 - Your own messages sit in a dark gradient bubble with a thin neon border and a
   soft glow. Links, buttons and headings take the neon accent.
 - Messages and headings are set in a monospace font.
@@ -57,6 +62,7 @@ The colours and the font are in `hooks/register.tsx`:
 - `PALETTES` lists the colours: a name, a hue in degrees, and the hue the
   gradient drifts toward.
 - `FONT` is the message font: `sans`, `serif`, `mono`, `code` or `cursive`.
+- `SOUND` holds the cues: each is a few notes, a wave and how loud it is.
 
 The glow is in `hooks/glow.ts`: `WAKE` is how wide the wake is, `SPEED` how fast
 a click's ring grows, and the numbers near the end set how bright it is.

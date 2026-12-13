@@ -1,4 +1,4 @@
-import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
+import type { EngineInterface, Register, ThemeSetArgs, ThemeSound } from 'claude-code'
 
 import { makeColors } from './make-colors.js'
 
@@ -49,6 +49,45 @@ const FONT = 'mono' as const
 /** The moving backdrop's name: the day's gradient under a glow that follows the pointer. */
 const SCENE = 'glow'
 
+// Short, quiet synth cues, so a finished turn or a waiting question can be heard
+// without watching the window. The app plays them once the person presses the
+// speaker in the chat's title bar. No cue for tool calls: they come too often.
+const SOUND: ThemeSound = {
+  cues: {
+    // A message went out: one small rising blip.
+    send: { layers: [{ wave: 'sine', notes: ['E5'], glide: 5, release: 0.16, gain: 0.22 }] },
+    // Claude finished: three rising notes that ring a little.
+    done: {
+      layers: [
+        { wave: 'bell', notes: ['A4', 'E5', 'A5'], step: 0.11, release: 0.9, gain: 0.5 },
+        { wave: 'sine', notes: ['A3'], attack: 0.02, release: 0.7, gain: 0.18 },
+      ],
+      reverb: 0.3,
+    },
+    // Claude is waiting on an answer: two notes, asked twice.
+    ask: {
+      layers: [
+        { wave: 'triangle', notes: ['D5', 'G5', 0, 'D5', 'G5'], step: 0.13, release: 0.35, gain: 0.5 },
+      ],
+      reverb: 0.2,
+    },
+    // The turn failed: one low note that falls.
+    error: {
+      layers: [
+        {
+          wave: 'saw',
+          notes: ['E3'],
+          glide: -5,
+          attack: 0.01,
+          release: 0.5,
+          gain: 0.3,
+          filter: { type: 'lowpass', hz: 900 },
+        },
+      ],
+    },
+  },
+}
+
 function hex(h: number, s: number, l: number): `#${string}` {
   const sat = s / 100
   const light = l / 100
@@ -80,7 +119,11 @@ type Scene = {
 }
 
 export function buildLook(palette: Palette): {
+  /** The whole look: colours, the glow scene, the message style and the sounds. */
   look: ThemeSetArgs
+  /** The look without its sounds, for a build that takes none. */
+  quiet: ThemeSetArgs
+  /** Colours and the still gradient alone. */
   plain: ThemeSetArgs
   scene: Scene
   problems: string[]
@@ -133,7 +176,7 @@ export function buildLook(palette: Palette): {
   const [r2, g2, b2] = channels(neonDrift)
   const scene: Scene = { svg, glow: { r, g, b, r2, g2, b2 } }
 
-  const look: ThemeSetArgs = {
+  const quiet: ThemeSetArgs = {
     colors: theme,
     backdrop: { scene: SCENE },
     style: {
@@ -154,7 +197,7 @@ export function buildLook(palette: Palette): {
     },
   }
 
-  return { look, plain, scene, problems }
+  return { look: { ...quiet, sound: SOUND }, quiet, plain, scene, problems }
 }
 
 /** The local day as a number, so one day always gives one colour. */
@@ -217,7 +260,7 @@ async function show($: EngineInterface, index: number): Promise<string> {
   if (palette === undefined) {
     return 'No such colour.'
   }
-  const { look, plain, scene, problems } = buildLook(palette)
+  const { look, quiet, plain, scene, problems } = buildLook(palette)
   const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
 
   if (unpainted !== undefined) {
@@ -226,19 +269,25 @@ async function show($: EngineInterface, index: number): Promise<string> {
   let set
   drawn = scene
 
+  // The whole look first; then what an older build takes: no sounds, then no
+  // scene or style either.
   try {
     set = await $.theme.set(look)
   } catch (error) {
-    // A build that doesn't take the scene or `style`: keep the colours and the still gradient.
-    $.ui.log(String(error))
-    set = await $.theme.set(plain)
+    $.ui.log(`Midnight Neon set without its sounds: ${String(error)}`)
+
+    try {
+      set = await $.theme.set(quiet)
+    } catch (again) {
+      $.ui.log(`Midnight Neon set as colours and a still gradient: ${String(again)}`)
+      set = await $.theme.set(plain)
+    }
   }
   shown = index
   $.ui.invalidate('ui.render')
 
-  if (!set.isDrawn) {
-    $.ui.status(set.reason)
-  }
+  // The colour of the day, under the prompt.
+  $.ui.status(set.isDrawn ? `Midnight Neon · ${palette.name}` : set.reason)
 
   return `Midnight Neon: ${palette.name}`
 }
