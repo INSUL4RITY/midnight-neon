@@ -15,6 +15,7 @@ type Palette = {
 }
 
 export const PALETTES: readonly Palette[] = [
+  // One colour, drifting to a near neighbour.
   { name: 'Violet', hue: 270, drift: 305 },
   { name: 'Crimson', hue: 350, drift: 320 },
   { name: 'Cobalt', hue: 222, drift: 258 },
@@ -23,6 +24,23 @@ export const PALETTES: readonly Palette[] = [
   { name: 'Emerald', hue: 152, drift: 184 },
   { name: 'Indigo', hue: 245, drift: 282 },
   { name: 'Ember', hue: 14, drift: 345 },
+  // Two colours that meet: the page takes the first, the glow the second.
+  { name: 'Synthwave', hue: 300, drift: 190 },
+  { name: 'Aurora', hue: 160, drift: 280 },
+  { name: 'Sunset', hue: 330, drift: 25 },
+  { name: 'Toxic', hue: 95, drift: 170 },
+  { name: 'Plasma', hue: 285, drift: 20 },
+  { name: 'Lagoon', hue: 175, drift: 255 },
+  { name: 'Blood Moon', hue: 0, drift: 275 },
+  { name: 'Voltage', hue: 210, drift: 295 },
+  { name: 'Nebula', hue: 250, drift: 330 },
+  { name: 'Rose Gold', hue: 340, drift: 40 },
+  { name: 'Arcade', hue: 55, drift: 310 },
+  { name: 'Deep Sea', hue: 200, drift: 150 },
+  { name: 'Orchid', hue: 290, drift: 345 },
+  { name: 'Glacier', hue: 195, drift: 240 },
+  { name: 'Wildfire', hue: 28, drift: 300 },
+  { name: 'Mint Noir', hue: 165, drift: 320 },
 ]
 
 /** The font of messages: 'sans', 'serif', 'mono', 'code' or 'cursive'. */
@@ -100,7 +118,7 @@ export function buildLook(palette: Palette): {
         radius: 16,
         paddingX: 16,
         paddingY: 10,
-        shadow: { blur: 18, color: `${neon}55` },
+        shadow: { blur: 18, color: `${hex(drift, 100, 66)}55` },
       },
       ToolUse: { fontFamily: [FONT] },
     },
@@ -199,9 +217,32 @@ async function showToday($: EngineInterface): Promise<string> {
   return show($, paletteFor(day))
 }
 
+/** Waits for the next local midnight, then shows the new day's colour. */
+async function watchMidnight($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+  const offset = new Date(now).getTimezoneOffset() * 60_000
+  const midnight = (dayOf(now) + 1) * 86_400_000 + offset
+
+  $.clock.after(Math.max(1_000, midnight - now + 1_000), () => {
+    void (async () => {
+      // A colour picked with /neon holds until /neon daily.
+      if (!isPinned) {
+        await showToday($)
+      }
+      await watchMidnight($)
+    })()
+  })
+}
+
+/** A colour's name as typed: letters alone, so "deep sea" and "deepsea" match. */
+function plainName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z]/g, '')
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await showToday($)
+    await watchMidnight($)
     await $.command.register({
       name: 'neon',
       description: 'Midnight Neon: next colour, a colour by name, or "daily" for today\'s',
@@ -210,7 +251,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A chat left open past midnight moves to the new day's colour.
+  // The midnight timer's backstop, for a computer that slept through it.
   on('prompt.submit', async ($, e, next) => {
     if (!isPinned && shownDay !== -1 && dayOf(await $.clock.now()) !== shownDay) {
       await showToday($)
@@ -220,7 +261,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'neon' }, async ($, e) => {
-    const wanted = e.args.trim().toLowerCase()
+    const wanted = plainName(e.args)
 
     if (wanted === 'daily' || wanted === 'today') {
       return { text: `${await showToday($)} (today's colour)` }
@@ -229,10 +270,10 @@ export const register: Register = on => {
     let index = (shown + 1) % PALETTES.length
 
     if (wanted !== '' && wanted !== 'next') {
-      index = PALETTES.findIndex(palette => palette.name.toLowerCase() === wanted)
+      index = PALETTES.findIndex(palette => plainName(palette.name) === wanted)
 
       if (index === -1) {
-        return { text: `No colour called "${wanted}". Try: ${names}, or "daily".` }
+        return { text: `No colour called "${e.args.trim()}". Try: ${names}, or "daily".` }
       }
     }
     isPinned = true

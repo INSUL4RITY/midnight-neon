@@ -9,9 +9,12 @@ neon gradient that changes colour each day.
 - Your own messages sit in a dark gradient bubble with a thin neon border and a
   soft glow. Links, buttons and headings take the neon accent.
 - Messages and headings are set in a monospace font.
-- Eight colours, all dark: Violet, Crimson, Cobalt, Teal, Magenta, Emerald,
-  Indigo and Ember. The days run through all eight in a shuffled order, and no
-  colour shows two days running.
+- 24 colours, all dark. Eight stay in one colour family: Violet, Crimson,
+  Cobalt, Teal, Magenta, Emerald, Indigo and Ember. Sixteen blend two: Synthwave,
+  Aurora, Sunset, Toxic, Plasma, Lagoon, Blood Moon, Voltage, Nebula, Rose Gold,
+  Arcade, Deep Sea, Orchid, Glacier, Wildfire and Mint Noir.
+- The colour changes at midnight, in a chat that is open too. The days run
+  through all 24 in a shuffled order, and no colour shows two days running.
 
 The look draws in the desktop and mobile apps. The terminal and editors draw no
 look. Permission prompts, code blocks and the message box keep the app's own look.
